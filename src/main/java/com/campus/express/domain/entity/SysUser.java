@@ -39,6 +39,8 @@ public class SysUser {
     @TableField("avatar")
     private String avatar;
 
+    private BigDecimal rating;
+
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 }

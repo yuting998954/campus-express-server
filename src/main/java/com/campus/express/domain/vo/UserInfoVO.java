@@ -9,4 +9,8 @@ public class UserInfoVO {
     private Integer role;
     private String nickname;
     private Integer verifyStatus;
+    private Integer creditScore;
+    private Integer status;
+
+
 }

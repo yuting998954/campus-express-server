@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.express.mapper.ExpressOrderMapper">
+
+    <select id="selectAdminOrderPage" resultType="com.campus.express.domain.entity.ExpressOrder">
+        SELECT
+            o.order_id AS id,
+            o.publisher_id AS userId,
+            o.courier_id AS runnerId,
+            o.order_status AS status,
+            o.pickup_address AS pickupAddress,
+            o.delivery_address AS address,
+            o.package_count AS quantity,
+            o.pickup_code AS pickupCode,
+            o.reward_amount AS reward,
+            o.expect_time AS expectedTime,
+            o.remark AS notes,
+            o.pickup_voucher AS pickupVoucher,
+            o.delivery_voucher AS deliveryVoucher,
+            o.accept_time AS acceptTime,
+            o.pickup_time AS pickupTime,
+            o.delivery_time AS deliveryTime,
+            o.confirm_time AS confirmTime,
+            o.create_time AS createTime,
+            o.update_time AS updateTime
+        FROM order_info o
+        LEFT JOIN user u ON o.publisher_id = u.user_id
+        <where>
+            <if test="status != null">
+                AND o.order_status = #{status}
+            </if>
+            <if test="publisherId != null">
+                AND o.publisher_id = #{publisherId}
+            </if>
+            <if test="runnerId != null">
+                AND o.courier_id = #{runnerId}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    CAST(o.order_id AS CHAR) LIKE CONCAT('%', #{keyword}, '%')
+                    OR u.nickname LIKE CONCAT('%', #{keyword}, '%')
+                )
+            </if>
+        </where>
+        ORDER BY o.order_id DESC
+    </select>
+
+    <select id="countAdminOrders" resultType="java.lang.Long">
+        SELECT COUNT(*) FROM order_info o
+        LEFT JOIN user u ON o.publisher_id = u.user_id
+        <where>
+            <if test="status != null">
+                AND o.order_status = #{status}
+            </if>
+            <if test="publisherId != null">
+                AND o.publisher_id = #{publisherId}
+            </if>
+            <if test="runnerId != null">
+                AND o.courier_id = #{runnerId}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    CAST(o.order_id AS CHAR) LIKE CONCAT('%', #{keyword}, '%')
+                    OR u.nickname LIKE CONCAT('%', #{keyword}, '%')
+                )
+            </if>
+        </where>
+    </select>
+
+</mapper>

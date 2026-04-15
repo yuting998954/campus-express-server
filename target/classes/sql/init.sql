@@ -43,14 +43,17 @@ CREATE TABLE `authentication`  (
   `auth_id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT '认证ID',
   `user_id` bigint(20) NOT NULL COMMENT '用户ID，关联user表',
   `real_name` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '真实姓名',
-  `card_img` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '证件照片',
-  `code` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '证件号码（学号/身份证号）',
+  `id_card_front` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT '身份证正面照',
+  `id_card_back` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT '身份证反面照',
+  `student_card` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT '学生证照片',
+  `card_type` tinyint(1) NULL DEFAULT NULL COMMENT '证件类型',
+  `code` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT '证件号码',
   `status` tinyint(1) NOT NULL DEFAULT 0 COMMENT '状态：0-待审核，1-通过，2-驳回',
-  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间（提交时间）',
-  `audit_time` datetime NULL DEFAULT NULL COMMENT '审核时间（处理时间）',
   `audit_remark` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL COMMENT '审核备注（驳回原因）',
+  `audit_time` datetime NULL DEFAULT NULL COMMENT '审核时间（处理时间）',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间（提交时间）',
   PRIMARY KEY (`auth_id`) USING BTREE,
-  UNIQUE INDEX `uk_user_id`(`user_id`) USING BTREE,
+  INDEX `idx_user_id`(`user_id`) USING BTREE,
   INDEX `idx_status`(`status`) USING BTREE,
   CONSTRAINT `fk_auth_user` FOREIGN KEY (`user_id`) REFERENCES `user` (`user_id`) ON DELETE CASCADE ON UPDATE RESTRICT
 ) ENGINE = InnoDB AUTO_INCREMENT = 5 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci COMMENT = '身份认证表' ROW_FORMAT = Dynamic;
@@ -58,10 +61,11 @@ CREATE TABLE `authentication`  (
 -- ----------------------------
 -- Records of authentication
 -- ----------------------------
-INSERT INTO `authentication` VALUES (1, 1, '张三', '/uploads/card/user001_card.jpg', '2022010101', 1, '2026-04-03 17:57:26', '2026-04-03 17:57:26', NULL);
-INSERT INTO `authentication` VALUES (2, 2, '李四', '/uploads/card/user002_card.jpg', '2022010102', 1, '2026-04-03 17:57:26', '2026-04-03 17:57:26', NULL);
-INSERT INTO `authentication` VALUES (3, 3, '王五', '/uploads/card/courier001_card.jpg', '2022010103', 1, '2026-04-03 17:57:26', '2026-04-03 17:57:26', NULL);
-INSERT INTO `authentication` VALUES (4, 4, '赵六', '/uploads/card/courier002_card.jpg', '2022010104', 1, '2026-04-03 17:57:26', '2026-04-03 17:57:26', NULL);
+INSERT INTO `authentication` VALUES
+  (1, 1, '张三', '/uploads/card/user001_front.jpg', '/uploads/card/user001_back.jpg', '/uploads/card/user001_student.jpg', 1, '2022010101', 1, NULL, '2026-04-03 17:57:26', '2026-04-03 17:57:26'),
+  (2, 2, '李四', '/uploads/card/user002_front.jpg', '/uploads/card/user002_back.jpg', '/uploads/card/user002_student.jpg', 1, '2022010102', 1, NULL, '2026-04-03 17:57:26', '2026-04-03 17:57:26'),
+  (3, 3, '王五', '/uploads/card/courier001_front.jpg', '/uploads/card/courier001_back.jpg', '/uploads/card/courier001_student.jpg', 1, '2022010103', 1, NULL, '2026-04-03 17:57:26', '2026-04-03 17:57:26'),
+  (4, 4, '赵六', '/uploads/card/courier002_front.jpg', '/uploads/card/courier002_back.jpg', '/uploads/card/courier002_student.jpg', 1, '2022010104', 1, NULL, '2026-04-03 17:57:26', '2026-04-03 17:57:26');
 
 -- ----------------------------
 -- Table structure for chat_record

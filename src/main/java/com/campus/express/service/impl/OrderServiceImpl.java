@@ -1,12 +1,14 @@
 package com.campus.express.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.campus.express.common.enums.UserRole;
 import com.campus.express.domain.dto.order.CreateOrderRequest;
 import com.campus.express.domain.dto.order.OrderHallQuery;
+import com.campus.express.domain.dto.order.ProgressUpdateRequest;
 import com.campus.express.domain.entity.ExpressOrder;
+import com.campus.express.domain.entity.SysUser;
 import com.campus.express.domain.vo.OrderVO;
 import com.campus.express.mapper.ExpressOrderMapper;
+import com.campus.express.mapper.SysUserMapper;
 import com.campus.express.security.LoginUser;
 import com.campus.express.security.TokenService;
 import com.campus.express.service.OrderService;
@@ -31,11 +33,12 @@ public class OrderServiceImpl implements OrderService {
 
     private final ExpressOrderMapper expressOrderMapper;
     private final TokenService tokenService;
+    private final SysUserMapper sysUserMapper;
 
     @Override
     public OrderVO createOrder(String authorization, CreateOrderRequest request) {
         LoginUser loginUser = requireLogin(authorization);
-        if (!UserRole.USER.name().equals(loginUser.getRole())) {
+        if (!Objects.equals(loginUser.getRole(), 0)) {
             throw new RuntimeException("仅普通用户可发布订单");
         }
 
@@ -135,7 +138,7 @@ public class OrderServiceImpl implements OrderService {
     @Override
     public void acceptOrder(String authorization, Long orderId) {
         LoginUser loginUser = requireLogin(authorization);
-        if (!UserRole.RUNNER.name().equals(loginUser.getRole())) {
+        if (!Objects.equals(loginUser.getRole(), 1)) {
             throw new RuntimeException("仅代取员可接单");
         }
         ExpressOrder order = requireOrder(orderId);
@@ -148,13 +151,22 @@ public class OrderServiceImpl implements OrderService {
         order.setUpdateTime(LocalDateTime.now());
         expressOrderMapper.updateById(order);
     }
-//我的订单
+    //我的订单
     @Override
     public List<OrderVO> myOrders(String authorization, String role, String status) {
         LoginUser loginUser = requireLogin(authorization);
-        String queryRole = StringUtils.hasText(role) ? role : String.valueOf(loginUser.getRole());
+        int queryRole;
+        if (StringUtils.hasText(role)) {
+            try {
+                queryRole = Integer.parseInt(role.trim());
+            } catch (NumberFormatException e) {
+                queryRole = loginUser.getRole();
+            }
+        } else {
+            queryRole = loginUser.getRole();
+        }
         LambdaQueryWrapper<ExpressOrder> wrapper = new LambdaQueryWrapper<>();
-        if (UserRole.RUNNER.name().equals(queryRole)) {
+        if (queryRole == 1) {
             wrapper.eq(ExpressOrder::getRunnerId, loginUser.getUserId());
         } else {
             wrapper.eq(ExpressOrder::getUserId, loginUser.getUserId());
@@ -188,6 +200,51 @@ public class OrderServiceImpl implements OrderService {
             throw new RuntimeException("当前状态不可取消");
         }
         order.setStatus(6); // 6-已取消
+        order.setUpdateTime(LocalDateTime.now());
+        expressOrderMapper.updateById(order);
+    }
+
+    @Override
+    public void reportProgress(String authorization, ProgressUpdateRequest request) {
+        LoginUser loginUser = requireLogin(authorization);
+        if (!Objects.equals(loginUser.getRole(), 1)) {
+            throw new RuntimeException("仅代取员可上报进度");
+        }
+        ExpressOrder order = requireOrder(request.getOrderId());
+        if (!Objects.equals(order.getRunnerId(), loginUser.getUserId())) {
+            throw new RuntimeException("仅承接人可上报进度");
+        }
+        
+        String progressStatus = request.getProgressStatus();
+        if ("picked".equals(progressStatus)) {
+            // 取件完成：1-待取件 -> 2-配送中
+            if (order.getStatus() == null || order.getStatus() != 1) {
+                throw new RuntimeException("当前订单状态不可上报取件完成");
+            }
+            order.setStatus(2);
+            order.setPickupTime(LocalDateTime.now());
+            if (StringUtils.hasText(request.getProofImagePath())) {
+                order.setPickupVoucher(request.getProofImagePath());
+            }
+        } else if ("shipping".equals(progressStatus)) {
+            // 配送中：2-配送中（状态不变，但可更新凭证）
+            if (order.getStatus() == null || order.getStatus() != 2) {
+                throw new RuntimeException("当前订单状态不可上报配送中");
+            }
+            // 状态保持2不变，可以更新凭证
+        } else if ("delivered".equals(progressStatus)) {
+            // 送达完成：2/3 -> 3-已送达
+            if (order.getStatus() == null || (order.getStatus() != 2 && order.getStatus() != 3)) {
+                throw new RuntimeException("当前订单状态不可上报送达完成");
+            }
+            order.setStatus(3);
+            order.setDeliveryTime(LocalDateTime.now());
+            if (StringUtils.hasText(request.getProofImagePath())) {
+                order.setDeliveryVoucher(request.getProofImagePath());
+            }
+        } else {
+            throw new RuntimeException("不支持的进度状态：" + progressStatus);
+        }
         order.setUpdateTime(LocalDateTime.now());
         expressOrderMapper.updateById(order);
     }
@@ -287,29 +344,6 @@ public class OrderServiceImpl implements OrderService {
         return dt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
     }
 
-    private String mapDbStatusToFront(int dbStatus) {
-        // 0待接单 1待取件 2配送中 3已送达 4待评价 5已完成 6已取消 7纠纷中
-        switch (dbStatus) {
-            case 0:
-                return "pending";
-            case 1:
-                return "accepted";
-            case 2:
-                return "shipping";
-            case 3:
-                return "delivered";
-            case 4:
-            case 5:
-                return "completed";
-            case 6:
-                return "cancelled";
-            case 7:
-                return "disputed";
-            default:
-                return "pending";
-        }
-    }
-
     private String mapDbStatusToFrontLabel(int dbStatus) {
         switch (dbStatus) {
             case 0:
@@ -332,24 +366,42 @@ public class OrderServiceImpl implements OrderService {
         }
     }
 
-    private List<Integer> mapStatusToDb(String frontStatus) {
-        if (!StringUtils.hasText(frontStatus)) {
+    private List<Integer> mapStatusToDb(String statusValue) {
+        if (!StringUtils.hasText(statusValue)) {
             return java.util.Collections.emptyList();
         }
-        switch (frontStatus) {
-            case "pending":
+        String trimmed = statusValue.trim();
+        // 支持逗号分隔的多状态，如 "4,5"
+        if (trimmed.contains(",")) {
+            List<Integer> result = new java.util.ArrayList<>();
+            for (String part : trimmed.split(",")) {
+                result.addAll(mapStatusToDb(part.trim()));
+            }
+            return result;
+        }
+        // 支持纯数字字符串 0-7
+        try {
+            int num = Integer.parseInt(trimmed);
+            if (num >= 0 && num <= 7) {
+                return java.util.Collections.singletonList(num);
+            }
+        } catch (NumberFormatException ignored) {
+        }
+        // 支持中文标签
+        switch (trimmed) {
+            case "待接单":
                 return java.util.Collections.singletonList(0);
-            case "accepted":
+            case "待取件":
                 return java.util.Collections.singletonList(1);
-            case "shipping":
+            case "配送中":
                 return java.util.Collections.singletonList(2);
-            case "delivered":
+            case "已送达":
                 return java.util.Collections.singletonList(3);
-            case "completed":
+            case "已完成":
                 return java.util.Arrays.asList(4, 5);
-            case "cancelled":
+            case "已取消":
                 return java.util.Collections.singletonList(6);
-            case "disputed":
+            case "纠纷中":
                 return java.util.Collections.singletonList(7);
             default:
                 return java.util.Collections.emptyList();
@@ -387,10 +439,36 @@ public class OrderServiceImpl implements OrderService {
 
         Integer dbStatus = order.getStatus();
         int s = dbStatus == null ? 0 : dbStatus;
-        String frontStatus = mapDbStatusToFront(s);
-        vo.setStatus(frontStatus);
+        vo.setStatus(s);
         vo.setStatusLabel(mapDbStatusToFrontLabel(s));
         vo.setCreateTime(formatDateTime(order.getCreateTime()));
+
+        // 填充跑腿人信息
+        if (order.getRunnerId() != null) {
+            vo.setRunnerId(order.getRunnerId());
+            SysUser runner = sysUserMapper.selectById(order.getRunnerId());
+            if (runner != null) {
+                vo.setRunnerName(runner.getNickname());
+                vo.setRunnerPhone(runner.getPhone());
+                vo.setRunnerAvatar(runner.getAvatar());
+                vo.setRunnerRating(runner.getRating() != null ? runner.getRating().doubleValue() : null);
+            }
+        }
+
+        // 填充发布者信息
+        if (order.getUserId() != null) {
+            vo.setPublisherId(order.getUserId());
+            SysUser publisher = sysUserMapper.selectById(order.getUserId());
+            if (publisher != null) {
+                vo.setPublisherName(publisher.getNickname());
+                vo.setPublisherPhone(publisher.getPhone());
+            }
+        }
+
+        // 填充凭证照片
+        vo.setPickupPhoto(order.getPickupVoucher());
+        vo.setDeliveryPhoto(order.getDeliveryVoucher());
+
         return vo;
     }
 }

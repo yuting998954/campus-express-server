@@ -105,7 +105,8 @@ public class AuthServiceImpl implements AuthService {
         vo.setRole(user.getRole());
         vo.setNickname(user.getNickname());
         vo.setVerifyStatus(user.getVerifyStatus());
-
+        vo.setCreditScore(user.getCreditScore());
+        vo.setStatus(user.getStatus());
         return vo;
     }
 

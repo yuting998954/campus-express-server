@@ -16,10 +16,13 @@ spring:
       data-locations: classpath:data.sql
 
 mybatis-plus:
+  mapper-locations: classpath:mapper/*.xml
   configuration:
     map-underscore-to-camel-case: true
     log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
 
 app:
   token-header: Authorization
-  token-prefix: Bearer 
+  token-prefix: Bearer
+  file:
+    tmp-dir: D:/毕设相关/项目/backend/tmp

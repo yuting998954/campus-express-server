@@ -406,4 +406,3 @@ HTTP补充：
 
 ---
 
-如果你需要，我可以下一步直接在 `backend` 里给你生成一套 Spring Boot + MyBatis-Plus 的接口骨架代码（Controller/DTO/VO/Entity/Mapper/Service），优先从登录和订单模块开始。

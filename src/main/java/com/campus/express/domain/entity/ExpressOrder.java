@@ -30,7 +30,7 @@ public class ExpressOrder {
     @TableField("package_count")
     private Integer quantity;
 
-    // 表里没有 weight/urgent 字段，这些都用 remark 做编码/解码（供前端展示）
+
     @TableField(exist = false)
     private String weightType;
 
@@ -58,7 +58,7 @@ public class ExpressOrder {
     @TableField("remark")
     private String notes;
 
-    // 数据库订单状态（0-7），在 Service 层映射为前端需要的字符串状态
+
     @TableField("order_status")
     private Integer status;
 
