@@ -26,7 +26,7 @@
         FROM order_info o
         LEFT JOIN user u ON o.publisher_id = u.user_id
         <where>
-            <if test="status != null">
+            <if test="status != null and status >= 0">
                 AND o.order_status = #{status}
             </if>
             <if test="publisherId != null">
@@ -49,7 +49,7 @@
         SELECT COUNT(*) FROM order_info o
         LEFT JOIN user u ON o.publisher_id = u.user_id
         <where>
-            <if test="status != null">
+            <if test="status != null and status >= 0">
                 AND o.order_status = #{status}
             </if>
             <if test="publisherId != null">

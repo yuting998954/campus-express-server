@@ -13,5 +13,4 @@ public class DisputeArbitrateRequest {
     private Integer liability; // 0申请人责任 1被申请人责任 2双方责任
     @NotBlank(message = "处理结果不能为空")
     private String result;
-    private String comment;
 }

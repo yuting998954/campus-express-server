@@ -1,6 +1,7 @@
 package com.campus.express.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.campus.express.common.PageResult;
 import com.campus.express.domain.dto.order.CreateOrderRequest;
 import com.campus.express.domain.dto.order.OrderHallQuery;
 import com.campus.express.domain.dto.order.ProgressUpdateRequest;
@@ -58,6 +59,7 @@ public class OrderServiceImpl implements OrderService {
         order.setCreateTime(LocalDateTime.now());
         order.setUpdateTime(LocalDateTime.now());
         expressOrderMapper.insert(order);
+
         return toVO(order);
     }
 
@@ -153,7 +155,7 @@ public class OrderServiceImpl implements OrderService {
     }
     //我的订单
     @Override
-    public List<OrderVO> myOrders(String authorization, String role, String status) {
+    public PageResult<OrderVO> myOrders(String authorization, String role, String status) {
         LoginUser loginUser = requireLogin(authorization);
         int queryRole;
         if (StringUtils.hasText(role)) {
@@ -175,12 +177,13 @@ public class OrderServiceImpl implements OrderService {
             List<Integer> dbStatusList = mapStatusToDb(status);
             if (dbStatusList.isEmpty()) {
                 // 不支持的状态直接返回空
-                return java.util.Collections.emptyList();
+                return PageResult.ofAll(java.util.Collections.emptyList());
             }
             wrapper.in(ExpressOrder::getStatus, dbStatusList);
         }
         wrapper.orderByDesc(ExpressOrder::getCreateTime);
-        return expressOrderMapper.selectList(wrapper).stream().map(this::toVO).collect(Collectors.toList());
+        List<OrderVO> list = expressOrderMapper.selectList(wrapper).stream().map(this::toVO).collect(Collectors.toList());
+        return PageResult.ofAll(list);
     }
 
     @Override
@@ -214,8 +217,9 @@ public class OrderServiceImpl implements OrderService {
         if (!Objects.equals(order.getRunnerId(), loginUser.getUserId())) {
             throw new RuntimeException("仅承接人可上报进度");
         }
-        
+
         String progressStatus = request.getProgressStatus();
+
         if ("picked".equals(progressStatus)) {
             // 取件完成：1-待取件 -> 2-配送中
             if (order.getStatus() == null || order.getStatus() != 1) {

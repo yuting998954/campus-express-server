@@ -68,7 +68,7 @@ public class OrderController {
      * 查询当前登录用户订单列表。
      */
     @GetMapping("/api/orders/my")
-    public Result<List<OrderVO>> my(@RequestHeader("Authorization") String authorization,
+    public Result<PageResult<OrderVO>> my(@RequestHeader("Authorization") String authorization,
                                     @RequestParam(required = false) String role,
                                     @RequestParam(required = false) Integer status) {
         return Result.ok(orderService.myOrders(authorization, role, status == null ? null : String.valueOf(status)));

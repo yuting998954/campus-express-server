@@ -29,4 +29,11 @@ public class PageResult<T> {
         int to = Math.min(from + ps, all.size());
         return new PageResult<>((long) all.size(), pn, ps, all.subList(from, to));
     }
+
+    public static <T> PageResult<T> ofAll(List<T> all) {
+        if (all == null || all.isEmpty()) {
+            return new PageResult<>(0L, 1, 10, Collections.emptyList());
+        }
+        return new PageResult<>((long) all.size(), 1, all.size(), all);
+    }
 }

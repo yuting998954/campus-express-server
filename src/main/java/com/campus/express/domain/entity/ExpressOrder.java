@@ -55,6 +55,9 @@ public class ExpressOrder {
     @TableField(exist = false)
     private BigDecimal totalAmount;
 
+    @TableField("isUrgent")
+    private Integer isUrgent;
+
     @TableField("remark")
     private String notes;
 

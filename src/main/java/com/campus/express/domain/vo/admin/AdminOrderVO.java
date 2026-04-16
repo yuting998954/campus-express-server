@@ -3,7 +3,6 @@ package com.campus.express.domain.vo.admin;
 import lombok.Data;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
 
 @Data
 public class AdminOrderVO {
@@ -29,4 +28,9 @@ public class AdminOrderVO {
     private String pickupTime;
     private String deliveryTime;
     private String confirmTime;
+    private String updateTime;
+    private Integer isUrgent;
+    private String isUrgentLabel;
+    private String pickupVoucher;
+    private String deliveryVoucher;
 }

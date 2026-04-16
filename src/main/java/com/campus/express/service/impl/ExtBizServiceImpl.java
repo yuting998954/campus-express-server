@@ -8,6 +8,7 @@ import com.campus.express.domain.dto.admin.AdminOrderQuery;
 import com.campus.express.domain.dto.ext.*;
 import com.campus.express.domain.entity.AdminUser;
 import com.campus.express.domain.entity.Authentication;
+import com.campus.express.domain.entity.Dispute;
 import com.campus.express.domain.entity.Evaluation;
 import com.campus.express.domain.entity.ExpressOrder;
 import com.campus.express.domain.entity.SysUser;
@@ -17,6 +18,7 @@ import com.campus.express.domain.vo.admin.AdminOrderVO;
 import com.campus.express.domain.vo.ext.*;
 import com.campus.express.mapper.AdminUserMapper;
 import com.campus.express.mapper.AuthenticationMapper;
+import com.campus.express.mapper.DisputeMapper;
 import com.campus.express.mapper.EvaluationMapper;
 import com.campus.express.mapper.ExpressOrderMapper;
 import com.campus.express.mapper.SysUserMapper;
@@ -25,6 +27,9 @@ import com.campus.express.security.TokenService;
 import com.campus.express.service.ExtBizService;
 import com.campus.express.util.Md5Util;
 import com.campus.express.websocket.ChatWsSessionManager;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -48,6 +53,7 @@ public class ExtBizServiceImpl implements ExtBizService {
     private final ExpressOrderMapper expressOrderMapper;
     private final EvaluationMapper evaluationMapper;
     private final ChatWsSessionManager chatWsSessionManager;
+    private final DisputeMapper disputeMapper;
     private final Map<Long, OrderDetailVO> orderMap = new ConcurrentHashMap<>();
     private final Map<Long, List<ChatMessageVO>> orderChatMap = new ConcurrentHashMap<>();
     private final Map<Long, DisputeBox> disputeMap = new ConcurrentHashMap<>();
@@ -565,69 +571,201 @@ public class ExtBizServiceImpl implements ExtBizService {
 
     @Override
     public void submitDispute(String authorization, DisputeSubmitRequest request) {
-        requireLogin(authorization);
-        Long id = disputeIdGen.incrementAndGet();
-        DisputeVO vo = new DisputeVO();
-        vo.setDisputeId(id);
-        vo.setOrderId(request.getOrderId());
-        vo.setApplicantId(request.getApplicantId());
-        vo.setRespondentId(request.getRespondentId());
-        vo.setDisputeType(request.getDisputeType());
-        vo.setReason(request.getReason());
-        vo.setStatus(0);
-        vo.setResult("");
-        vo.setCreateTime(now());
-        vo.setUpdateTime(now());
+        LoginUser loginUser = requireLogin(authorization);
+
+        ExpressOrder dbOrder = expressOrderMapper.selectById(request.getOrderId());
+
+        Dispute dispute = new Dispute();
+        dispute.setOrderId(request.getOrderId());
+        dispute.setApplicantId(request.getApplicantId());
+        dispute.setRespondentId(request.getRespondentId());
+        dispute.setDisputeType(request.getDisputeType());
+        dispute.setReason(request.getReason());
+        if (request.getEvidenceList() != null && !request.getEvidenceList().isEmpty()) {
+            dispute.setEvidence(toJson(request.getEvidenceList()));
+        }
+        dispute.setStatus(0);
+        dispute.setCreateTime(LocalDateTime.now());
+        disputeMapper.insert(dispute);
+
+        DisputeVO vo = toDisputeVO(dispute);
+
         DisputeBox box = new DisputeBox();
         box.vo = vo;
         box.evidenceList = request.getEvidenceList() == null ? new ArrayList<String>() : request.getEvidenceList();
-        disputeMap.put(id, box);
+        disputeMap.put(dispute.getDisputeId(), box);
         OrderDetailVO order = orderMap.get(request.getOrderId());
         if (order != null) {
             order.setStatus("disputed");
             order.setVersion(order.getVersion() + 1);
+        }
+
+        if (dbOrder != null) {
+            dbOrder.setStatus(7);
+            dbOrder.setUpdateTime(LocalDateTime.now());
+            expressOrderMapper.updateById(dbOrder);
+        }
+    }
+
+    private DisputeVO toDisputeVO(Dispute dispute) {
+        DisputeVO vo = new DisputeVO();
+        vo.setDisputeId(dispute.getDisputeId());
+        vo.setOrderId(dispute.getOrderId());
+        vo.setApplicantId(dispute.getApplicantId());
+        vo.setRespondentId(dispute.getRespondentId());
+        vo.setDisputeType(dispute.getDisputeType());
+        vo.setDisputeTypeLabel(mapDisputeTypeLabel(dispute.getDisputeType()));
+        vo.setReason(dispute.getReason());
+        vo.setStatus(dispute.getStatus());
+        vo.setStatusLabel(dispute.getStatus() != null && dispute.getStatus() == 1 ? "已处理" : "待处理");
+        vo.setResult(dispute.getResult() != null ? dispute.getResult() : "");
+        vo.setResponsibleParty(dispute.getResponsibleParty());
+        vo.setResponsiblePartyLabel(mapLiabilityResult(dispute.getResponsibleParty()));
+        vo.setCreateTime(dispute.getCreateTime() != null ? dispute.getCreateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) : now());
+        vo.setHandleTime(dispute.getHandleTime() != null ? dispute.getHandleTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) : null);
+        if (dispute.getHandleTime() != null) {
+            vo.setUpdateTime(dispute.getHandleTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        } else {
+            vo.setUpdateTime(now());
+        }
+
+        SysUser applicant = sysUserMapper.selectById(dispute.getApplicantId());
+        if (applicant != null) {
+            vo.setApplicantName(applicant.getNickname());
+            vo.setApplicantPhone(applicant.getPhone());
+        }
+        SysUser respondent = sysUserMapper.selectById(dispute.getRespondentId());
+        if (respondent != null) {
+            vo.setRespondentName(respondent.getNickname());
+            vo.setRespondentPhone(respondent.getPhone());
+        }
+
+        List<String> evidenceList = parseEvidence(dispute.getEvidence());
+        vo.setEvidenceList(evidenceList);
+
+        if (dispute.getOrderId() != null) {
+            ExpressOrder order = expressOrderMapper.selectById(dispute.getOrderId());
+            if (order != null) {
+                vo.setOrderNo("ORD" + order.getId());
+            }
+        }
+        return vo;
+    }
+
+    private String mapDisputeTypeLabel(Integer type) {
+        if (type == null) return "其他";
+        switch (type) {
+            case 1: return "物品损坏";
+            case 2: return "报酬争议";
+            case 3: return "未收到货";
+            case 4: return "其他";
+            default: return "其他";
         }
     }
 
     @Override
     public PageResult<DisputeVO> disputeList(String authorization, Integer status, Integer pageNum, Integer pageSize) {
         requireAdmin(authorization);
-        List<DisputeVO> list = disputeMap.values().stream()
-                .map(v -> v.vo)
-                .filter(v -> status == null || Objects.equals(v.getStatus(), status))
-                .sorted(Comparator.comparing(DisputeVO::getDisputeId).reversed())
-                .collect(Collectors.toList());
+        LambdaQueryWrapper<Dispute> wrapper = new LambdaQueryWrapper<Dispute>()
+                .orderByDesc(Dispute::getDisputeId);
+        if (status != null) {
+            wrapper.eq(Dispute::getStatus, status);
+        }
+        List<Dispute> disputes = disputeMapper.selectList(wrapper);
+        List<DisputeVO> list = disputes.stream().map(this::toDisputeVO).collect(Collectors.toList());
         return PageResult.of(list, pageNum, pageSize);
     }
 
     @Override
     public DisputeDetailVO disputeDetail(String authorization, Long disputeId) {
         requireLogin(authorization);
-        DisputeBox box = requireDispute(disputeId);
+        Dispute dispute = disputeMapper.selectById(disputeId);
+        if (dispute == null) {
+            throw new RuntimeException("纠纷不存在");
+        }
+        DisputeVO vo = toDisputeVO(dispute);
         DisputeDetailVO detail = new DisputeDetailVO();
-        detail.setDispute(box.vo);
-        detail.setEvidenceList(box.evidenceList);
-        detail.setOrderDetail(orderMap.get(box.vo.getOrderId()));
+        detail.setDispute(vo);
+
+        List<String> evidenceList = parseEvidence(dispute.getEvidence());
+        detail.setEvidenceList(evidenceList);
+
+        if (dispute.getOrderId() != null) {
+            OrderDetailVO orderDetail = orderMap.get(dispute.getOrderId());
+            detail.setOrderDetail(orderDetail);
+        }
         return detail;
     }
 
     @Override
     public void arbitrate(String authorization, DisputeArbitrateRequest request) {
         requireAdmin(authorization);
-        DisputeBox box = requireDispute(request.getDisputeId());
-        box.vo.setStatus(1);
-        box.vo.setResult(request.getResult());
-        box.vo.setUpdateTime(now());
+        LoginUser admin = tokenService.parseToken(authorization);
+
+        Dispute dispute = disputeMapper.selectById(request.getDisputeId());
+        if (dispute == null) {
+            throw new RuntimeException("纠纷不存在");
+        }
+
+        dispute.setStatus(1);
+        dispute.setResult(request.getResult());
+        dispute.setResponsibleParty(request.getLiability());
+        dispute.setAdminId(admin.getUserId());
+        dispute.setHandleTime(LocalDateTime.now());
+        disputeMapper.updateById(dispute);
+
+        DisputeVO vo = toDisputeVO(dispute);
+
+        DisputeBox box = new DisputeBox();
+        box.vo = vo;
+        box.evidenceList = parseEvidence(dispute.getEvidence());
+        disputeMap.put(dispute.getDisputeId(), box);
+
+        // 同步更新数据库中订单的状态为已完成(5)
+        ExpressOrder dbOrder = expressOrderMapper.selectById(dispute.getOrderId());
+        if (dbOrder != null) {
+            dbOrder.setStatus(5);
+            dbOrder.setUpdateTime(LocalDateTime.now());
+            expressOrderMapper.updateById(dbOrder);
+        }
+
+        // 通知申请人和被申请人仲裁结果
+        Long applicantId = dispute.getApplicantId();
+        Long respondentId = dispute.getRespondentId();
+        String liabilityText = mapLiabilityResult(request.getLiability());
+        String resultMsg = request.getResult();
+        String message = String.format(
+            "{\"type\":\"dispute_result\",\"title\":\"纠纷仲裁结果\",\"message\":\"您的纠纷申诉已处理，判定：%s，理由：%s\"}",
+            liabilityText,
+            resultMsg
+        );
+        if (applicantId != null) {
+            chatWsSessionManager.sendToUser(applicantId, message);
+        }
+        if (respondentId != null) {
+            chatWsSessionManager.sendToUser(respondentId, message);
+        }
+    }
+
+    private String mapLiabilityResult(Integer liability) {
+        if (liability == null) return "待处理";
+        switch (liability) {
+            case 0: return "申请人责任";
+            case 1: return "被申请人责任";
+            case 2: return "双方责任";
+            default: return "待处理";
+        }
     }
 
     @Override
     public PageResult<DisputeVO> myDisputes(String authorization, Integer pageNum, Integer pageSize) {
         LoginUser user = requireLogin(authorization);
-        List<DisputeVO> list = disputeMap.values().stream()
-                .map(v -> v.vo)
-                .filter(v -> Objects.equals(v.getApplicantId(), user.getUserId()) || Objects.equals(v.getRespondentId(), user.getUserId()))
-                .sorted(Comparator.comparing(DisputeVO::getDisputeId).reversed())
-                .collect(Collectors.toList());
+        LambdaQueryWrapper<Dispute> wrapper = new LambdaQueryWrapper<Dispute>()
+                .and(w -> w.eq(Dispute::getApplicantId, user.getUserId())
+                        .or().eq(Dispute::getRespondentId, user.getUserId()))
+                .orderByDesc(Dispute::getDisputeId);
+        List<Dispute> disputes = disputeMapper.selectList(wrapper);
+        List<DisputeVO> list = disputes.stream().map(this::toDisputeVO).collect(Collectors.toList());
         return PageResult.of(list, pageNum, pageSize);
     }
 
@@ -812,7 +950,25 @@ public class ExtBizServiceImpl implements ExtBizService {
         vo.setPickupCode(order.getPickupCode());
         vo.setRewardAmount(order.getReward());
         vo.setExpectedDeliveryTime(order.getExpectedTime() == null ? "" : order.getExpectedTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
-        vo.setRemark(order.getNotes());
+
+        // 从 remark 中解析加急信息和备注
+        String remark = order.getNotes();
+        int isUrgent = 0;
+        String actualRemark = "";
+        if (remark != null && !remark.isEmpty()) {
+            String[] parts = remark.split(";");
+            for (String part : parts) {
+                if (part.startsWith("URGENT=")) {
+                    try {
+                        isUrgent = Integer.parseInt(part.substring("URGENT=".length()));
+                    } catch (Exception ignored) {}
+                } else if (part.startsWith("NOTES=")) {
+                    actualRemark = part.substring("NOTES=".length());
+                }
+            }
+        }
+        vo.setRemark(actualRemark);
+
         Integer dbStatus = order.getStatus();
         int s = dbStatus == null ? 0 : dbStatus;
         vo.setStatus(s);
@@ -822,6 +978,16 @@ public class ExtBizServiceImpl implements ExtBizService {
         vo.setPickupTime(formatDateTime(order.getPickupTime()));
         vo.setDeliveryTime(formatDateTime(order.getDeliveryTime()));
         vo.setConfirmTime(formatDateTime(order.getConfirmTime()));
+        vo.setUpdateTime(formatDateTime(order.getUpdateTime()));
+
+        // 加急信息
+        vo.setIsUrgent(isUrgent);
+        vo.setIsUrgentLabel(isUrgent == 1 ? "加急" : "不加急");
+
+        // 凭证照片
+        vo.setPickupVoucher(order.getPickupVoucher());
+        vo.setDeliveryVoucher(order.getDeliveryVoucher());
+
         if (order.getUserId() != null) {
             SysUser pub = sysUserMapper.selectById(order.getUserId());
             if (pub != null) {
@@ -836,6 +1002,7 @@ public class ExtBizServiceImpl implements ExtBizService {
                 vo.setRunnerPhone(runner.getPhone());
             }
         }
+
         return vo;
     }
 
@@ -953,6 +1120,45 @@ public class ExtBizServiceImpl implements ExtBizService {
         }
         user.setStatus(status);
         sysUserMapper.updateById(user);
+    }
+
+    private static final ObjectMapper objectMapper = new ObjectMapper();
+
+    private static <T> String toJson(T obj) {
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException("JSON序列化失败", e);
+        }
+    }
+
+    private static <T> T fromJson(String json, TypeReference<T> typeRef) {
+        try {
+            return objectMapper.readValue(json, typeRef);
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException("JSON反序列化失败", e);
+        }
+    }
+
+    private static List<String> parseEvidence(String evidence) {
+        if (evidence == null || evidence.isEmpty()) {
+            return new ArrayList<>();
+        }
+        // 优先尝试 JSON 格式
+        try {
+            return objectMapper.readValue(evidence, new TypeReference<List<String>>() {});
+        } catch (JsonProcessingException ignored) {
+            // 降级：兼容旧数据（逗号分隔的格式）
+        }
+        // 过滤掉无效的"data:image/jpeg;base64"空值
+        List<String> list = Arrays.asList(evidence.split(","));
+        List<String> filtered = new ArrayList<>();
+        for (String item : list) {
+            if (item != null && !item.trim().isEmpty() && item.contains("/")) {
+                filtered.add(item.trim());
+            }
+        }
+        return filtered;
     }
 
     private static class DisputeBox {

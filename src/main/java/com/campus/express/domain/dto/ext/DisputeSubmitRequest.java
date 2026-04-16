@@ -14,8 +14,8 @@ public class DisputeSubmitRequest {
     private Long applicantId;
     @NotNull(message = "被申请人ID不能为空")
     private Long respondentId;
-    @NotBlank(message = "纠纷类型不能为空")
-    private String disputeType;
+    @NotNull(message = "纠纷类型不能为空")
+    private Integer disputeType;
     @NotBlank(message = "申诉理由不能为空")
     private String reason;
     private List<String> evidenceList;

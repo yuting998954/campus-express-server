@@ -1,5 +1,6 @@
 package com.campus.express.service;
 
+import com.campus.express.common.PageResult;
 import com.campus.express.domain.dto.order.CreateOrderRequest;
 import com.campus.express.domain.dto.order.OrderHallQuery;
 import com.campus.express.domain.dto.order.ProgressUpdateRequest;
@@ -26,7 +27,7 @@ public interface OrderService {
     /**
      * 查询当前用户相关订单列表。
      */
-    List<OrderVO> myOrders(String authorization, String role, String status);
+    PageResult<OrderVO> myOrders(String authorization, String role, String status);
 
     /**
      * 获取订单详情。
