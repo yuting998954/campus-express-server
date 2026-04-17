@@ -175,4 +175,14 @@ public interface ExtBizService {
      * 获取订单状态分布。
      */
     List<StatusDistributionItem> getOrderStatusDistribution(String authorization);
+
+    /**
+     * 查询代取员收益列表。
+     */
+    PageResult<EarningVO> earningList(String authorization, Integer pageNum, Integer pageSize);
+
+    /**
+     * 获取代取员收益统计（总收入、今日收入）。
+     */
+    EarningStatisticsVO earningStatistics(String authorization);
 }

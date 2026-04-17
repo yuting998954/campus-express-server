@@ -8,7 +8,9 @@ import com.campus.express.domain.dto.admin.AdminOrderQuery;
 import com.campus.express.domain.dto.ext.*;
 import com.campus.express.domain.entity.AdminUser;
 import com.campus.express.domain.entity.Authentication;
+import com.campus.express.domain.entity.ChatRecord;
 import com.campus.express.domain.entity.Dispute;
+import com.campus.express.domain.entity.Earning;
 import com.campus.express.domain.entity.Evaluation;
 import com.campus.express.domain.entity.ExpressOrder;
 import com.campus.express.domain.entity.SysUser;
@@ -18,7 +20,9 @@ import com.campus.express.domain.vo.admin.AdminOrderVO;
 import com.campus.express.domain.vo.ext.*;
 import com.campus.express.mapper.AdminUserMapper;
 import com.campus.express.mapper.AuthenticationMapper;
+import com.campus.express.mapper.ChatRecordMapper;
 import com.campus.express.mapper.DisputeMapper;
+import com.campus.express.mapper.EarningMapper;
 import com.campus.express.mapper.EvaluationMapper;
 import com.campus.express.mapper.ExpressOrderMapper;
 import com.campus.express.mapper.SysUserMapper;
@@ -52,6 +56,8 @@ public class ExtBizServiceImpl implements ExtBizService {
     private final AuthenticationMapper authenticationMapper;
     private final ExpressOrderMapper expressOrderMapper;
     private final EvaluationMapper evaluationMapper;
+    private final ChatRecordMapper chatRecordMapper;
+    private final EarningMapper earningMapper;
     private final ChatWsSessionManager chatWsSessionManager;
     private final DisputeMapper disputeMapper;
     private final Map<Long, OrderDetailVO> orderMap = new ConcurrentHashMap<>();
@@ -520,7 +526,7 @@ public class ExtBizServiceImpl implements ExtBizService {
         order.setUpdateTime(LocalDateTime.now());
         expressOrderMapper.updateById(order);
 
-        // 给代取员增加收益
+        // 给代取员增加收益并写入收益记录表
         if (order.getRunnerId() != null && order.getReward() != null) {
             SysUser runner = sysUserMapper.selectById(order.getRunnerId());
             if (runner != null) {
@@ -529,22 +535,40 @@ public class ExtBizServiceImpl implements ExtBizService {
                 runner.setUpdateTime(LocalDateTime.now());
                 sysUserMapper.updateById(runner);
             }
+            Earning earning = new Earning();
+            earning.setOrderId(order.getId());
+            earning.setCourierId(order.getRunnerId());
+            earning.setAmount(order.getReward());
+            earning.setCreateTime(LocalDateTime.now());
+            earningMapper.insert(earning);
         }
     }
 
     @Override
     public ChatMessageVO sendChat(String authorization, ChatSendRequest request) {
         requireLogin(authorization);
+        SysUser sender = sysUserMapper.selectById(request.getSenderId());
+        SysUser receiver = sysUserMapper.selectById(request.getReceiverId());
+        ChatRecord record = new ChatRecord();
+        record.setOrderId(request.getOrderId());
+        record.setSenderId(request.getSenderId());
+        record.setReceiverId(request.getReceiverId());
+        record.setContent(request.getContent());
+        record.setMsgType(request.getMsgType());
+        record.setIsRead(0);
+        record.setCreateTime(LocalDateTime.now());
+        chatRecordMapper.insert(record);
         ChatMessageVO vo = new ChatMessageVO();
-        vo.setId(chatIdGen.incrementAndGet());
-        vo.setOrderId(request.getOrderId());
-        vo.setSenderId(request.getSenderId());
-        vo.setReceiverId(request.getReceiverId());
-        vo.setContent(request.getContent());
-        vo.setMsgType(request.getMsgType());
-        vo.setSendTime(StringUtils.hasText(request.getSendTime()) ? request.getSendTime() : now());
+        vo.setId(record.getRecordId());
+        vo.setOrderId(record.getOrderId());
+        vo.setSenderId(record.getSenderId());
+        vo.setSenderName(sender != null ? sender.getNickname() : "");
+        vo.setReceiverId(record.getReceiverId());
+        vo.setReceiverName(receiver != null ? receiver.getNickname() : "");
+        vo.setContent(record.getContent());
+        vo.setMsgType(record.getMsgType());
+        vo.setSendTime(record.getCreateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
         vo.setReadFlag(Boolean.FALSE);
-        orderChatMap.computeIfAbsent(request.getOrderId(), k -> new ArrayList<>()).add(vo);
         String payload = buildWsPayload(vo);
         chatWsSessionManager.sendToOrder(request.getOrderId(), payload);
         chatWsSessionManager.sendToUser(request.getReceiverId(), payload);
@@ -554,18 +578,40 @@ public class ExtBizServiceImpl implements ExtBizService {
     @Override
     public PageResult<ChatMessageVO> chatHistory(String authorization, Long orderId, Integer pageNum, Integer pageSize) {
         requireLogin(authorization);
-        List<ChatMessageVO> list = orderChatMap.getOrDefault(orderId, Collections.emptyList());
+        LambdaQueryWrapper<ChatRecord> wrapper = new LambdaQueryWrapper<ChatRecord>()
+                .eq(ChatRecord::getOrderId, orderId)
+                .orderByAsc(ChatRecord::getCreateTime);
+        List<ChatRecord> records = chatRecordMapper.selectList(wrapper);
+        List<ChatMessageVO> list = records.stream().map(r -> {
+            SysUser sender = sysUserMapper.selectById(r.getSenderId());
+            SysUser receiver = sysUserMapper.selectById(r.getReceiverId());
+            ChatMessageVO vo = new ChatMessageVO();
+            vo.setId(r.getRecordId());
+            vo.setOrderId(r.getOrderId());
+            vo.setSenderId(r.getSenderId());
+            vo.setSenderName(sender != null ? sender.getNickname() : "");
+            vo.setReceiverId(r.getReceiverId());
+            vo.setReceiverName(receiver != null ? receiver.getNickname() : "");
+            vo.setContent(r.getContent());
+            vo.setMsgType(r.getMsgType());
+            vo.setSendTime(r.getCreateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+            vo.setReadFlag(r.getIsRead() != null && r.getIsRead() == 1);
+            return vo;
+        }).collect(Collectors.toList());
         return PageResult.of(list, pageNum, pageSize);
     }
 
     @Override
     public void readChat(String authorization, ChatReadRequest request) {
         requireLogin(authorization);
-        List<ChatMessageVO> list = orderChatMap.getOrDefault(request.getOrderId(), Collections.emptyList());
-        for (ChatMessageVO vo : list) {
-            if (Objects.equals(vo.getReceiverId(), request.getUserId())) {
-                vo.setReadFlag(Boolean.TRUE);
-            }
+        LambdaQueryWrapper<ChatRecord> wrapper = new LambdaQueryWrapper<ChatRecord>()
+                .eq(ChatRecord::getOrderId, request.getOrderId())
+                .eq(ChatRecord::getReceiverId, request.getUserId())
+                .eq(ChatRecord::getIsRead, 0);
+        List<ChatRecord> unread = chatRecordMapper.selectList(wrapper);
+        for (ChatRecord r : unread) {
+            r.setIsRead(1);
+            chatRecordMapper.updateById(r);
         }
     }
 
@@ -1076,8 +1122,10 @@ public class ExtBizServiceImpl implements ExtBizService {
         return "{\"type\":\"chat\",\"id\":" + vo.getId()
                 + ",\"orderId\":" + vo.getOrderId()
                 + ",\"senderId\":" + vo.getSenderId()
-                + ",\"receiverId\":" + vo.getReceiverId()
-                + ",\"msgType\":" + vo.getMsgType()
+                + ",\"senderName\":\"" + escapeJson(vo.getSenderName() != null ? vo.getSenderName() : "")
+                + "\",\"receiverId\":" + vo.getReceiverId()
+                + ",\"receiverName\":\"" + escapeJson(vo.getReceiverName() != null ? vo.getReceiverName() : "")
+                + "\",\"msgType\":" + vo.getMsgType()
                 + ",\"content\":\"" + escapeJson(vo.getContent())
                 + "\",\"sendTime\":\"" + escapeJson(vo.getSendTime()) + "\"}";
     }
@@ -1120,6 +1168,53 @@ public class ExtBizServiceImpl implements ExtBizService {
         }
         user.setStatus(status);
         sysUserMapper.updateById(user);
+    }
+
+    @Override
+    public PageResult<EarningVO> earningList(String authorization, Integer pageNum, Integer pageSize) {
+        LoginUser user = requireLogin(authorization);
+        LambdaQueryWrapper<Earning> wrapper = new LambdaQueryWrapper<Earning>()
+                .eq(Earning::getCourierId, user.getUserId())
+                .orderByDesc(Earning::getCreateTime);
+        List<Earning> earnings = earningMapper.selectList(wrapper);
+        List<EarningVO> list = earnings.stream().map(e -> {
+            EarningVO vo = new EarningVO();
+            vo.setEarningId(e.getEarningId());
+            vo.setOrderId(e.getOrderId());
+            vo.setOrderNo("ORD" + e.getOrderId());
+            vo.setCourierId(e.getCourierId());
+            SysUser courier = sysUserMapper.selectById(e.getCourierId());
+            vo.setCourierName(courier != null ? courier.getNickname() : "");
+            vo.setAmount(e.getAmount() != null ? e.getAmount().toPlainString() : "0.00");
+            vo.setCreateTime(e.getCreateTime() != null ? e.getCreateTime().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) : "");
+            return vo;
+        }).collect(Collectors.toList());
+        return PageResult.of(list, pageNum, pageSize);
+    }
+
+    @Override
+    public EarningStatisticsVO earningStatistics(String authorization) {
+        LoginUser user = requireLogin(authorization);
+        LambdaQueryWrapper<Earning> wrapper = new LambdaQueryWrapper<Earning>()
+                .eq(Earning::getCourierId, user.getUserId());
+        List<Earning> all = earningMapper.selectList(wrapper);
+        EarningStatisticsVO stats = new EarningStatisticsVO();
+        BigDecimal total = BigDecimal.ZERO;
+        BigDecimal todayTotal = BigDecimal.ZERO;
+        LocalDateTime today = LocalDate.now().atStartOfDay();
+        for (Earning e : all) {
+            if (e.getAmount() != null) {
+                total = total.add(e.getAmount());
+                if (e.getCreateTime() != null && !e.getCreateTime().isBefore(today)) {
+                    todayTotal = todayTotal.add(e.getAmount());
+                }
+            }
+        }
+        stats.setTotalAmount(total.toPlainString());
+        stats.setTodayAmount(todayTotal.toPlainString());
+        stats.setTotalCount((long) all.size());
+        stats.setTodayCount(all.stream().filter(e -> e.getCreateTime() != null && !e.getCreateTime().isBefore(today)).count());
+        return stats;
     }
 
     private static final ObjectMapper objectMapper = new ObjectMapper();
